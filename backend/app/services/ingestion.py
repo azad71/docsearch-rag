@@ -1,0 +1,145 @@
+import asyncio
+import uuid
+from datetime import datetime, timezone
+import aiosqlite
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from qdrant_client import QdrantClient
+from qdrant_client.models import (
+    Distance, FieldCondition, Filter, FilterSelector, MatchValue, PointStruct, VectorParams
+)
+
+from app.config.settings import settings
+from app.services.embeddings import get_embedding_model
+from app.utils.parsers import parse_document
+from app.config.enum import UploadStatus
+
+# nomic-embed-text produces 768-dimensional vectors
+EMBEDDING_DIM = 768
+
+# Character-based chunk sizing — model-agnostic and avoids OpenAI tokenizer dependency.
+# ~4 chars/token average for English: 2000 chars ≈ 500 tokens, 200 chars ≈ 50 tokens.
+_CHUNK_SIZE_CHARS = 2000
+_CHUNK_OVERLAP_CHARS = 200
+
+
+def _get_qdrant() -> QdrantClient:
+    return QdrantClient(url=settings.QDRANT_URL)
+
+
+def _ensure_collection(client: QdrantClient) -> None:
+    existing = {c.name for c in client.get_collections().collections}
+    if settings.QDRANT_COLLECTION not in existing:
+        client.create_collection(
+            collection_name=settings.QDRANT_COLLECTION,
+            vectors_config=VectorParams(
+                size=EMBEDDING_DIM,
+                distance=Distance.COSINE,
+            )
+        )
+
+
+async def create_doc_record(doc_id: str, filename: str, file_size: int):
+    upload_date = datetime.now(timezone.utc).isoformat()
+    async with aiosqlite.connect(settings.DB_PATH) as db:
+        await db.execute(
+            """
+            INSERT INTO documents (id, filename, file_size, upload_date, chunk_count, status)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (doc_id, filename, file_size, upload_date, 0, UploadStatus.QUEUED.value),
+        )
+
+        await db.commit()
+
+
+async def ingest_document(file_path: str, filename: str, file_size: int, doc_id: str) -> dict:
+    pages = parse_document(file_path, filename)
+    if not pages:
+        raise ValueError("Document is empty or could not be read.")
+
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=_CHUNK_SIZE_CHARS,
+        chunk_overlap=_CHUNK_OVERLAP_CHARS,
+        length_function=len,
+        separators=["\n\n", "\n", ". ", " ", ""],
+    )
+
+    chunks: list[dict] = []
+    for page in pages:
+        for chunk_text in splitter.split_text(page["text"]):
+            chunks.append(
+                {"text": chunk_text, "page_number": page["page_number"]}
+            )
+
+    if not chunks:
+        raise ValueError("No text could be extracted after chunking.")
+
+    embed_model = get_embedding_model()
+    texts = [c["text"] for c in chunks]
+    vectors: list[list[float]] = await asyncio.to_thread(embed_model.embed_documents, texts)
+
+    def _upsert() -> None:
+        client = _get_qdrant()
+        _ensure_collection(client)
+        points = [
+            PointStruct(
+                id=str(uuid.uuid7()),
+                vector=vector,
+                payload={
+                    "doc_id": doc_id,
+                    "doc_name": filename,
+                    "page_number": chunk["page_number"],
+                    "chunk_index": i,
+                    "text": chunk["text"]
+                },
+            )
+            for i, (chunk, vector) in enumerate(zip(chunks, vectors))
+        ]
+
+        client.upsert(
+            collection_name=settings.QDRANT_COLLECTION,
+            points=points,
+        )
+
+    await asyncio.to_thread(_upsert)
+
+    try:
+        async with aiosqlite.connect(settings.DB_PATH) as db:
+            await db.execute(
+                "UPDATE documents SET chunk_count = ?, status = ? WHERE id = ?",
+                (len(chunks), UploadStatus.READY.value, doc_id),
+            )
+
+            await db.commit()
+    except aiosqlite.Error as e:
+        await asyncio.to_thread(_delete_vectors, doc_id)
+        raise RuntimeError(
+            f"Failed to save document metadata for {filename}") from e
+
+    return {"chunk_count": len(chunks)}
+
+
+async def delete_document(doc_id: str) -> None:
+    """
+        Delete metadata from db
+        then delete all vectors for this doc from Qdrant,   
+    """
+
+    async with aiosqlite.connect(settings.DB_PATH) as db:
+        await db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+        await db.commit()
+
+    await asyncio.to_thread(_delete_vectors, doc_id)
+
+
+def _delete_vectors(doc_id: str) -> None:
+    client = _get_qdrant()
+    client.delete(
+        collection_name=settings.QDRANT_COLLECTION,
+        points_selector=FilterSelector(
+            filter=Filter(
+                must=[FieldCondition(
+                    key="doc_id", match=MatchValue(value=doc_id))]
+            )
+        )
+    )

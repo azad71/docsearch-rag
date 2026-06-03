@@ -1,0 +1,39 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: docsearch-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: docsearch-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  celery_worker:
+    build:
+      context: ./backend
+    container_name: docsearch-celery-worker
+    command: celery -A app.worker.worker.celery_app worker --pool=threads --loglevel=info --concurrency=1
+    volumes:
+      - ./backend:/app
+      - uploads_data:/app/data
+      - ./backend/data:/app/data
+    depends_on:
+      - redis
+      - qdrant
+    restart: unless-stopped
+
+
+volumes:
+  qdrant_storage:
+  redis_data:
+  uploads_data:

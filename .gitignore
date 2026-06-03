@@ -1,0 +1,5 @@
+**/.venv
+**/__pycache__
+docs
+.DS_Store
+docsearch.db

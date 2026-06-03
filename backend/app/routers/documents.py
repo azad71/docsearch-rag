@@ -1,0 +1,81 @@
+import uuid
+import aiosqlite
+from fastapi import APIRouter, HTTPException, Depends
+from fastapi.responses import StreamingResponse
+from pathlib import Path
+from pydantic import UUID7
+
+from app.config.settings import settings
+from app.config.enum import UploadStatus
+from app.models.schemas import DeleteResponse, DocumentListReponse, DocumentResponse, UploadAcceptedResponse
+from app.services.ingestion import create_doc_record, delete_document
+from app.validations.file_validator import validate_file, FileValidator
+from app.worker.tasks import ingest_document_task
+from app.routers.helper import event_stream
+
+router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
+
+
+@router.post("/upload", response_model=UploadAcceptedResponse, status_code=202)
+async def upload_document(payload: FileValidator = Depends(validate_file)):
+    upload_dir = Path(settings.UPLOAD_DIR)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    doc_id = str(uuid.uuid7())
+    file_path = upload_dir / f"{doc_id}{payload.suffix}"
+
+    try:
+        file_path.write_bytes(payload.content)
+        await create_doc_record(doc_id, payload.filename, payload.file_size)
+
+        ingest_document_task.delay(  # type: ignore[attr-defined]
+            str(file_path), payload.filename, payload.file_size, doc_id)
+    except Exception as e:
+        if file_path.exists():
+            file_path.unlink()
+        raise HTTPException(
+            status_code=500, detail=f"Failed to process document: {e}")
+
+    return UploadAcceptedResponse(
+        doc_id=doc_id,
+        filename=payload.filename,
+        status=UploadStatus.QUEUED.value
+    )
+
+
+@router.get("/{doc_id}/events")
+async def document_events(doc_id: str):
+    return StreamingResponse(
+        event_stream(doc_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
+
+
+@router.get("", response_model=DocumentListReponse)
+async def get_documents():
+    async with aiosqlite.connect(settings.DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        rows = await db.execute_fetchall(
+            """
+            SELECT id, filename, file_size, upload_date, chunk_count, status
+            FROM documents ORDER BY upload_date DESC
+            """
+        )
+    return DocumentListReponse(
+        documents=[DocumentResponse(**dict(row)) for row in rows]
+    )
+
+
+@router.delete("/{id}", response_model=DeleteResponse)
+async def remove_document(id: UUID7):
+    try:
+        doc_id = str(id)
+        await delete_document(doc_id)
+        # TODO Delete semantic cache
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error deleting file: {e}",
+        )
+
+    return DeleteResponse(message="Document deleted successfully", doc_id=doc_id)
