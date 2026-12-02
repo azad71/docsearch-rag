@@ -1,12 +1,12 @@
-
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
 from app.config.settings import settings
-from app.routers import documents
 from app.models.database import init_db
+from app.routers import documents, health
 
 
 @asynccontextmanager
@@ -29,12 +29,8 @@ app.add_middleware(
     allow_origins=["http://localhost:5173"],
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"]
+    allow_headers=["*"],
 )
 
+app.include_router(health.router)
 app.include_router(documents.router)
-
-
-@app.get("/health")
-async def health():
-    return {"status": "ok"}

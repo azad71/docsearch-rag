@@ -1,4 +1,5 @@
 from celery import Celery
+
 from app.config.settings import settings
 
 celery_app = Celery(
@@ -14,5 +15,5 @@ celery_app.conf.update(
     result_serializer="json",
     accept_content=["json"],
     timezone="UTC",
-    enable_utc=True
+    enable_utc=True,
 )

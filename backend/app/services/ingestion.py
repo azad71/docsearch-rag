@@ -1,17 +1,24 @@
 import asyncio
-import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import aiosqlite
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
-    Distance, FieldCondition, Filter, FilterSelector, MatchValue, PointStruct, VectorParams
+    Distance,
+    FieldCondition,
+    Filter,
+    FilterSelector,
+    MatchValue,
+    PointStruct,
+    VectorParams,
 )
+from uuid_utils import uuid7
 
+from app.config.enum import UploadStatus
 from app.config.settings import settings
 from app.services.embeddings import get_embedding_model
 from app.utils.parsers import parse_document
-from app.config.enum import UploadStatus
 
 # nomic-embed-text produces 768-dimensional vectors
 EMBEDDING_DIM = 768
@@ -34,12 +41,12 @@ def _ensure_collection(client: QdrantClient) -> None:
             vectors_config=VectorParams(
                 size=EMBEDDING_DIM,
                 distance=Distance.COSINE,
-            )
+            ),
         )
 
 
 async def create_doc_record(doc_id: str, filename: str, file_size: int):
-    upload_date = datetime.now(timezone.utc).isoformat()
+    upload_date = datetime.now(UTC).isoformat()
     async with aiosqlite.connect(settings.DB_PATH) as db:
         await db.execute(
             """
@@ -52,7 +59,9 @@ async def create_doc_record(doc_id: str, filename: str, file_size: int):
         await db.commit()
 
 
-async def ingest_document(file_path: str, filename: str, file_size: int, doc_id: str) -> dict:
+async def ingest_document(
+    file_path: str, filename: str, file_size: int, doc_id: str
+) -> dict:
     pages = parse_document(file_path, filename)
     if not pages:
         raise ValueError("Document is empty or could not be read.")
@@ -67,30 +76,30 @@ async def ingest_document(file_path: str, filename: str, file_size: int, doc_id:
     chunks: list[dict] = []
     for page in pages:
         for chunk_text in splitter.split_text(page["text"]):
-            chunks.append(
-                {"text": chunk_text, "page_number": page["page_number"]}
-            )
+            chunks.append({"text": chunk_text, "page_number": page["page_number"]})
 
     if not chunks:
         raise ValueError("No text could be extracted after chunking.")
 
     embed_model = get_embedding_model()
     texts = [c["text"] for c in chunks]
-    vectors: list[list[float]] = await asyncio.to_thread(embed_model.embed_documents, texts)
+    vectors: list[list[float]] = await asyncio.to_thread(
+        embed_model.embed_documents, texts
+    )
 
     def _upsert() -> None:
         client = _get_qdrant()
         _ensure_collection(client)
         points = [
             PointStruct(
-                id=str(uuid.uuid7()),
+                id=str(uuid7()),
                 vector=vector,
                 payload={
                     "doc_id": doc_id,
                     "doc_name": filename,
                     "page_number": chunk["page_number"],
                     "chunk_index": i,
-                    "text": chunk["text"]
+                    "text": chunk["text"],
                 },
             )
             for i, (chunk, vector) in enumerate(zip(chunks, vectors))
@@ -113,16 +122,15 @@ async def ingest_document(file_path: str, filename: str, file_size: int, doc_id:
             await db.commit()
     except aiosqlite.Error as e:
         await asyncio.to_thread(_delete_vectors, doc_id)
-        raise RuntimeError(
-            f"Failed to save document metadata for {filename}") from e
+        raise RuntimeError(f"Failed to save document metadata for {filename}") from e
 
     return {"chunk_count": len(chunks)}
 
 
 async def delete_document(doc_id: str) -> None:
     """
-        Delete metadata from db
-        then delete all vectors for this doc from Qdrant,   
+    Delete metadata from db
+    then delete all vectors for this doc from Qdrant,
     """
 
     async with aiosqlite.connect(settings.DB_PATH) as db:
@@ -138,8 +146,7 @@ def _delete_vectors(doc_id: str) -> None:
         collection_name=settings.QDRANT_COLLECTION,
         points_selector=FilterSelector(
             filter=Filter(
-                must=[FieldCondition(
-                    key="doc_id", match=MatchValue(value=doc_id))]
+                must=[FieldCondition(key="doc_id", match=MatchValue(value=doc_id))]
             )
-        )
+        ),
     )

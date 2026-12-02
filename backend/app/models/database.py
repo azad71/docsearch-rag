@@ -1,6 +1,8 @@
 from pathlib import Path
-from app.config.settings import settings
+
 import aiosqlite
+
+from app.config.settings import settings
 
 
 async def init_db() -> None:

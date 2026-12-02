@@ -1,6 +1,6 @@
 services:
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.17.1
     container_name: docsearch-qdrant
     ports:
       - "6333:6333"
@@ -18,22 +18,9 @@ services:
       - redis_data:/data
     restart: unless-stopped
 
-  celery_worker:
-    build:
-      context: ./backend
-    container_name: docsearch-celery-worker
-    command: celery -A app.worker.worker.celery_app worker --pool=threads --loglevel=info --concurrency=1
-    volumes:
-      - ./backend:/app
-      - uploads_data:/app/data
-      - ./backend/data:/app/data
-    depends_on:
-      - redis
-      - qdrant
-    restart: unless-stopped
-
+  # The Celery worker runs on the host for now (`make worker`). Running it in
+  # Docker is planned for Unit 20: PaddlePaddle has no Linux ARM wheel yet.
 
 volumes:
   qdrant_storage:
   redis_data:
-  uploads_data:
