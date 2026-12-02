@@ -1,8 +1,7 @@
-
-
-from fastapi import UploadFile, File, HTTPException
-from pydantic import BaseModel, ConfigDict
 from pathlib import Path
+
+from fastapi import File, HTTPException, UploadFile
+from pydantic import BaseModel, ConfigDict
 
 from app.config.settings import settings
 
@@ -32,7 +31,9 @@ async def validate_file(file: UploadFile = File(...)) -> FileValidator:
 
     if file.size is not None and file.size > settings.MAX_UPLOAD_SIZE_BYTES:
         raise HTTPException(
-            status_code=413, detail=f"File exceeds the maximum limit. Maximum allowed size is 50 MB")
+            status_code=413,
+            detail="File exceeds the maximum limit. Maximum allowed size is 50 MB",
+        )
 
     content = await file.read()
     file_size = len(content)
@@ -46,4 +47,6 @@ async def validate_file(file: UploadFile = File(...)) -> FileValidator:
             detail=f"File too large ({file_size / (1024 * 1024):.1f}) MB. Maximum allowed size is 50 MB",
         )
 
-    return FileValidator(content=content, filename=filename, file_size=file_size, suffix=suffix)
+    return FileValidator(
+        content=content, filename=filename, file_size=file_size, suffix=suffix
+    )

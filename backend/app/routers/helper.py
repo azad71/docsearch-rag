@@ -1,4 +1,5 @@
 import json
+
 import aiosqlite
 import redis.asyncio as aioredis
 
@@ -12,7 +13,9 @@ async def event_stream(doc_id: str):
 
     async with aiosqlite.connect(settings.DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cursor = await db.execute("SELECT status, chunk_count FROM documents WHERE id = ?", (doc_id,))
+        cursor = await db.execute(
+            "SELECT status, chunk_count FROM documents WHERE id = ?", (doc_id,)
+        )
         row = await cursor.fetchone()
 
         if row is None:

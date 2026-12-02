@@ -1,23 +1,75 @@
+import os
+import threading
 from pathlib import Path
-from docling.document_converter import DocumentConverter, PdfFormatOption
-from docling.datamodel.pipeline_options import PdfPipelineOptions
-from docling.datamodel.base_models import InputFormat
 
-_pipeline_options = PdfPipelineOptions()
-_pipeline_options.do_ocr = False
-_pipeline_options.generate_page_images = False
+from app.config.settings import settings
 
-_converter = DocumentConverter(format_options={
-    InputFormat.PDF: PdfFormatOption(pipeline_options=_pipeline_options)
-})
+# Skip PaddleX's connectivity check against its model hosters at startup.
+os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
+
+_pipeline = None
+_pipeline_lock = threading.Lock()
+
+
+def _get_pipeline():
+    """Create the PP-StructureV3 pipeline once per process, on first use.
+
+    Imported lazily because loading Paddle and its models is slow, and the API
+    process never parses documents (only the worker does).
+    """
+    global _pipeline
+    with _pipeline_lock:
+        if _pipeline is None:
+            from paddleocr import PPStructureV3
+
+            _pipeline = PPStructureV3(
+                lang=settings.OCR_LANG,
+                device=settings.OCR_DEVICE,
+                # Switched off to keep CPU parsing fast; turn on when needed.
+                use_formula_recognition=False,
+                use_chart_recognition=False,
+                use_seal_recognition=False,
+                use_doc_orientation_classify=False,
+                use_doc_unwarping=False,
+            )
+    return _pipeline
 
 
 def _parse_pdf(file_path: str) -> list[dict]:
-    result = _converter.convert(file_path)
-    output = result.document.export_to_markdown().strip()
-    if not output:
-        return []
-    return [{"text": output, "page_number": 1}]
+    """Parse a PDF into pages.
+
+    Each page is {"page_number", "text", "blocks"}. "text" is the page's blocks
+    joined in reading order; "blocks" keep the label and bounding box
+    ([x0, y0, x1, y1] in page-image pixels) for citations later.
+    """
+    pages: list[dict] = []
+    for index, result in enumerate(_get_pipeline().predict(input=file_path)):
+        body = result.json["res"]
+        page_index = body.get("page_index")
+        page_number = (page_index if page_index is not None else index) + 1
+
+        blocks = []
+        for block in body.get("parsing_res_list", []):
+            text = (block.get("block_content") or "").strip()
+            if not text:
+                continue
+            blocks.append(
+                {
+                    "label": block["block_label"],
+                    "text": text,
+                    "bbox": [float(v) for v in block["block_bbox"]],
+                }
+            )
+
+        if blocks:
+            pages.append(
+                {
+                    "page_number": page_number,
+                    "text": "\n\n".join(b["text"] for b in blocks),
+                    "blocks": blocks,
+                }
+            )
+    return pages
 
 
 def _parse_txt(file_path: str) -> list[dict]:
@@ -26,7 +78,7 @@ def _parse_txt(file_path: str) -> list[dict]:
         text = f.read().strip()
     if not text:
         return []
-    return [{"text": text, "page_number": 1}]
+    return [{"page_number": 1, "text": text, "blocks": []}]
 
 
 def parse_document(file_path: str, filename: str) -> list[dict]:

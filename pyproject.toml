@@ -3,19 +3,36 @@ name = "docsearch"
 version = "0.1.0"
 description = "RAG based document search chatbot"
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.13"
 dependencies = [
     "aiosqlite==0.22.1",
-    "docling>=2.92.0",
     "fastapi[standard]==0.136.0",
-    "langchain==1.2.15",
-    "langchain-community==0.4.1",
     "langchain-ollama==1.1.0",
-    "langchain-qdrant==1.1.0",
     "pydantic-settings==2.14.0",
     "python-multipart==0.0.26",
     "qdrant-client==1.17.1",
     "celery[redis]>=5.4.0",
     "redis>=5.2.0",
-    "sse-starlette>=2.1.0",
+    "uuid-utils>=0.14.1",
+    "langchain-text-splitters>=1.2.0",
+    "paddleocr[doc-parser]>=3.7.0",
+    "paddlepaddle>=3.3.1",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.6",
+]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI declares request parameters with these calls as argument defaults
+# (e.g. `file: UploadFile = File(...)`), so B008 should not flag them.
+extend-immutable-calls = [
+    "fastapi.File",
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.Body",
+    "fastapi.Form",
+    "fastapi.Header",
+    "fastapi.Path",
 ]

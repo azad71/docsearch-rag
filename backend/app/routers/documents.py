@@ -1,17 +1,22 @@
-import uuid
-import aiosqlite
-from fastapi import APIRouter, HTTPException, Depends
-from fastapi.responses import StreamingResponse
 from pathlib import Path
-from pydantic import UUID7
 
-from app.config.settings import settings
+import aiosqlite
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from uuid_utils import uuid7
+
 from app.config.enum import UploadStatus
-from app.models.schemas import DeleteResponse, DocumentListReponse, DocumentResponse, UploadAcceptedResponse
-from app.services.ingestion import create_doc_record, delete_document
-from app.validations.file_validator import validate_file, FileValidator
-from app.worker.tasks import ingest_document_task
+from app.config.settings import settings
+from app.models.schemas import (
+    DeleteResponse,
+    DocumentListReponse,
+    DocumentResponse,
+    UploadAcceptedResponse,
+)
 from app.routers.helper import event_stream
+from app.services.ingestion import create_doc_record, delete_document
+from app.validations.file_validator import FileValidator, validate_file
+from app.worker.tasks import ingest_document_task
 
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
 
@@ -20,25 +25,25 @@ router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
 async def upload_document(payload: FileValidator = Depends(validate_file)):
     upload_dir = Path(settings.UPLOAD_DIR)
     upload_dir.mkdir(parents=True, exist_ok=True)
-    doc_id = str(uuid.uuid7())
+    doc_id = str(uuid7())
     file_path = upload_dir / f"{doc_id}{payload.suffix}"
 
     try:
         file_path.write_bytes(payload.content)
         await create_doc_record(doc_id, payload.filename, payload.file_size)
 
+        # Pass only the stored file name: the worker may run in a container
+        # where the host's absolute path does not exist.
         ingest_document_task.delay(  # type: ignore[attr-defined]
-            str(file_path), payload.filename, payload.file_size, doc_id)
+            file_path.name, payload.filename, payload.file_size, doc_id
+        )
     except Exception as e:
         if file_path.exists():
             file_path.unlink()
-        raise HTTPException(
-            status_code=500, detail=f"Failed to process document: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to process document: {e}")
 
     return UploadAcceptedResponse(
-        doc_id=doc_id,
-        filename=payload.filename,
-        status=UploadStatus.QUEUED.value
+        doc_id=doc_id, filename=payload.filename, status=UploadStatus.QUEUED.value
     )
 
 
@@ -47,7 +52,7 @@ async def document_events(doc_id: str):
     return StreamingResponse(
         event_stream(doc_id),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
@@ -67,7 +72,7 @@ async def get_documents():
 
 
 @router.delete("/{id}", response_model=DeleteResponse)
-async def remove_document(id: UUID7):
+async def remove_document(id: str):
     try:
         doc_id = str(id)
         await delete_document(doc_id)

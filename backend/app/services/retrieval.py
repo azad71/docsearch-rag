@@ -1,4 +1,5 @@
 import asyncio
+
 from qdrant_client import QdrantClient
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 
@@ -17,30 +18,30 @@ def _search(query_vector: list[float], query_filter: Filter | None) -> list[dict
         query=query_vector,
         query_filter=query_filter,
         limit=settings.TOP_K,
-        with_payload=True
+        with_payload=True,
     )
 
     found_vectors: list[dict] = []
     for r in results.points:
         if not r.payload:
             continue
-        found_vectors.append({
-            "text": r.payload["text"],
-            "doc_name": r.payload["doc_name"],
-            "doc_id": r.payload["doc_id"],
-            "page_number": r.payload["page_number"],
-            "chunk_index": r.payload["chunk_index"],
-            "score": r.score
-        })
+        found_vectors.append(
+            {
+                "text": r.payload["text"],
+                "doc_name": r.payload["doc_name"],
+                "doc_id": r.payload["doc_id"],
+                "page_number": r.payload["page_number"],
+                "chunk_index": r.payload["chunk_index"],
+                "score": r.score,
+            }
+        )
 
     return found_vectors
 
 
 async def retrieve(query: str, doc_id: str | None = None) -> list[dict]:
     embed_model = get_embedding_model()
-    query_vector = await asyncio.to_thread(
-        embed_model.embed_query, query
-    )
+    query_vector = await asyncio.to_thread(embed_model.embed_query, query)
 
     query_filter = None
     if doc_id:

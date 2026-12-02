@@ -1,4 +1,5 @@
 from langchain_ollama import ChatOllama
+
 from app.config.settings import settings
 
 _llm: ChatOllama | None = None
@@ -25,7 +26,9 @@ Rules:
 """
 
 
-def build_messages(query: str, context: str, history: list[dict], summary: str | None = None) -> list[dict]:
+def build_messages(
+    query: str, context: str, history: list[dict], summary: str | None = None
+) -> list[dict]:
     system_content = SYSTEM_PROMPT
     if summary:
         system_content += f"\n\nConversation summary so far: \n{summary}"

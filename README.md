@@ -1,9 +1,29 @@
-- Change directory to `backend`
-- Run `uvicorn app.main:app --reload` to run the backend
-- In terminal 2 change directory to `backend`
-- Run `celery -A app.worker.worker:celery_app worker --loglevel=info` to run the celery
+# DocSearchRAG
 
+Search and chat with your own documents using retrieval-augmented generation.
 
-## To upload a doc and observe it's status:
-- upload: `curl -X POST http://localhost:8000/api/v1/documents/upload -F "file=@./docs/<doc>"`
-- observe status: `curl -N http://localhost:8000/api/v1/documents/<doc_id>/events`
+## Setup
+
+Requires [uv](https://docs.astral.sh/uv/), Docker and [Ollama](https://ollama.com).
+
+```bash
+uv sync                                       # Python 3.13 + dependencies
+cp backend/.env.example backend/.env
+ollama pull qwen3.5:9b && ollama pull nomic-embed-text
+```
+
+## Run
+
+```bash
+make up        # Qdrant + Redis in Docker
+make dev       # API on http://localhost:8000 (docs at /docs)
+make worker    # Celery worker (second terminal)
+```
+
+## Try an upload
+
+Put a test file in `samples/` (git-ignored), then:
+
+- upload: `curl -X POST http://localhost:8000/api/v1/documents/upload -F "file=@./samples/<doc>"`
+- watch status: `curl -N http://localhost:8000/api/v1/documents/<doc_id>/events`
+- health: `curl http://localhost:8000/health`
