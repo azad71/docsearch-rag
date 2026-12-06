@@ -27,3 +27,7 @@ Put a test file in `samples/` (git-ignored), then:
 - upload: `curl -X POST http://localhost:8000/api/v1/documents/upload -F "file=@./samples/<doc>"`
 - watch status: `curl -N http://localhost:8000/api/v1/documents/<doc_id>/events`
 - health: `curl http://localhost:8000/health`
+
+## Licence note
+
+PDF parsing uses [PyMuPDF4LLM](https://github.com/pymupdf/pymupdf4llm) (PyMuPDF), which is AGPL-3.0 (or commercial from Artifex). Check this before deploying the project as a closed-source service.
