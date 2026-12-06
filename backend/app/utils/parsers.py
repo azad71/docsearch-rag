@@ -1,75 +1,51 @@
-import os
-import threading
 from pathlib import Path
 
-from app.config.settings import settings
+import pymupdf4llm
 
-# Skip PaddleX's connectivity check against its model hosters at startup.
-os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
+# PyMuPDF4LLM picks its OCR engine by checking which packages are installed,
+# and silently turns OCR off when none is. Importing RapidOCR here makes a
+# missing install fail at startup, not as empty pages from scanned PDFs.
+import rapidocr  # noqa: F401
 
-_pipeline = None
-_pipeline_lock = threading.Lock()
 
+def _page_from_chunk(chunk: dict, page_number: int) -> dict | None:
+    """Build a page from a PyMuPDF4LLM page chunk (Markdown + layout boxes).
 
-def _get_pipeline():
-    """Create the PP-StructureV3 pipeline once per process, on first use.
-
-    Imported lazily because loading Paddle and its models is slow, and the API
-    process never parses documents (only the worker does).
+    Blocks carry the layout class (section-header, text, table...) and a bbox
+    [x0, y0, x1, y1] in PDF points from the top-left, for citation highlighting.
     """
-    global _pipeline
-    with _pipeline_lock:
-        if _pipeline is None:
-            from paddleocr import PPStructureV3
-
-            _pipeline = PPStructureV3(
-                lang=settings.OCR_LANG,
-                device=settings.OCR_DEVICE,
-                # Switched off to keep CPU parsing fast; turn on when needed.
-                use_formula_recognition=False,
-                use_chart_recognition=False,
-                use_seal_recognition=False,
-                use_doc_orientation_classify=False,
-                use_doc_unwarping=False,
+    markdown = chunk["text"].strip()
+    if not markdown:
+        return None
+    blocks = []
+    for box in chunk.get("page_boxes", []):
+        start, end = box["pos"]
+        text = chunk["text"][start:end].strip()
+        if text:
+            blocks.append(
+                {
+                    "label": box["class"],
+                    "text": text,
+                    "bbox": [float(v) for v in box["bbox"]],
+                }
             )
-    return _pipeline
+    return {"page_number": page_number, "text": markdown, "blocks": blocks}
 
 
 def _parse_pdf(file_path: str) -> list[dict]:
-    """Parse a PDF into pages.
+    """Parse a PDF into pages: {"page_number", "text", "blocks"}.
 
-    Each page is {"page_number", "text", "blocks"}. "text" is the page's blocks
-    joined in reading order; "blocks" keep the label and bounding box
-    ([x0, y0, x1, y1] in page-image pixels) for citations later.
+    PyMuPDF4LLM reads each page's text layer into Markdown (headings, lists,
+    tables, multi-column order). For each page it decides on its own whether
+    OCR is needed (scans, text inside images) and runs RapidOCR only there.
     """
-    pages: list[dict] = []
-    for index, result in enumerate(_get_pipeline().predict(input=file_path)):
-        body = result.json["res"]
-        page_index = body.get("page_index")
-        page_number = (page_index if page_index is not None else index) + 1
+    chunks = pymupdf4llm.to_markdown(file_path, page_chunks=True)
+    # to_markdown is typed `str | list[dict]`; page_chunks=True returns the list.
+    if isinstance(chunks, str):
+        raise TypeError("PyMuPDF4LLM returned a string; expected per-page chunks")
 
-        blocks = []
-        for block in body.get("parsing_res_list", []):
-            text = (block.get("block_content") or "").strip()
-            if not text:
-                continue
-            blocks.append(
-                {
-                    "label": block["block_label"],
-                    "text": text,
-                    "bbox": [float(v) for v in block["block_bbox"]],
-                }
-            )
-
-        if blocks:
-            pages.append(
-                {
-                    "page_number": page_number,
-                    "text": "\n\n".join(b["text"] for b in blocks),
-                    "blocks": blocks,
-                }
-            )
-    return pages
+    pages = (_page_from_chunk(chunk, i + 1) for i, chunk in enumerate(chunks))
+    return [page for page in pages if page]
 
 
 def _parse_txt(file_path: str) -> list[dict]:

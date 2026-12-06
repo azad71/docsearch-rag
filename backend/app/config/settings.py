@@ -26,9 +26,6 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE_BYTES: int = 52428800
     ALLOWED_EXTENSIONS: set[str] = {".pdf", ".txt"}
 
-    OCR_LANG: str = "en"
-    OCR_DEVICE: str = "cpu"
-
     CACHE_ENABLED: bool = True
     CACHE_SIMILARITY_THRESHOLD: float = 0.93
     CACHE_SCOPE: Literal["document", "global"] = "document"

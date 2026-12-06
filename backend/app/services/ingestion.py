@@ -17,7 +17,7 @@ from uuid_utils import uuid7
 
 from app.config.enum import UploadStatus
 from app.config.settings import settings
-from app.services.embeddings import get_embedding_model
+from app.services.embeddings import embed_texts
 from app.utils.parsers import parse_document
 
 # nomic-embed-text produces 768-dimensional vectors
@@ -81,11 +81,8 @@ async def ingest_document(
     if not chunks:
         raise ValueError("No text could be extracted after chunking.")
 
-    embed_model = get_embedding_model()
     texts = [c["text"] for c in chunks]
-    vectors: list[list[float]] = await asyncio.to_thread(
-        embed_model.embed_documents, texts
-    )
+    vectors = await asyncio.to_thread(embed_texts, texts)
 
     def _upsert() -> None:
         client = _get_qdrant()

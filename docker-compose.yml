@@ -18,8 +18,8 @@ services:
       - redis_data:/data
     restart: unless-stopped
 
-  # The Celery worker runs on the host for now (`make worker`). Running it in
-  # Docker is planned for Unit 20: PaddlePaddle has no Linux ARM wheel yet.
+  # The Celery worker runs on the host for now (`make worker`). Containerising
+  # it is planned for Unit 20.
 
 volumes:
   qdrant_storage:
