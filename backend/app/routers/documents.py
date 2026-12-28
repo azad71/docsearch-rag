@@ -3,7 +3,6 @@ from pathlib import Path
 
 import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
 from uuid_utils import uuid7
 
 from app.config.enum import UploadStatus
@@ -14,7 +13,7 @@ from app.models.schemas import (
     DocumentResponse,
     UploadAcceptedResponse,
 )
-from app.services.documents import document_status_events
+from app.services.documents import get_document
 from app.services.ingestion import create_doc_record, delete_document
 from app.validations.file_validator import FileValidator, validate_file
 from app.worker.tasks import ingest_document_task
@@ -53,13 +52,13 @@ async def upload_document(payload: FileValidator = Depends(validate_file)):
     )
 
 
-@router.get("/{doc_id}/events")
-async def document_events(doc_id: str):
-    return StreamingResponse(
-        document_status_events(doc_id),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+@router.get("/{doc_id}", response_model=DocumentResponse)
+async def get_document_by_id(doc_id: str):
+    row = await get_document(doc_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    return DocumentResponse(**dict(row))
 
 
 @router.get("", response_model=DocumentListResponse)

@@ -25,7 +25,7 @@ make worker    # Celery worker (second terminal)
 Put a test file in `samples/` (git-ignored), then:
 
 - upload: `curl -X POST http://localhost:8000/api/v1/documents/upload -F "file=@./samples/<doc>"`
-- watch status: `curl -N http://localhost:8000/api/v1/documents/<doc_id>/events`
+- check status: `curl http://localhost:8000/api/v1/documents/<doc_id>`
 - health: `curl http://localhost:8000/health`
 
 ## Licence note
