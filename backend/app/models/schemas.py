@@ -10,6 +10,7 @@ class DocumentResponse(BaseModel):
     upload_date: str
     chunk_count: int
     status: str
+    error_message: str | None = None
 
 
 class DocumentListResponse(BaseModel):

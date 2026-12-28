@@ -16,9 +16,17 @@ async def init_db() -> None:
                 file_size    INTEGER NOT NULL,
                 upload_date TEXT NOT NULL,
                 chunk_count INTEGER DEFAULT 0,
-                status      TEXT DEFAULT 'processing'
+                status      TEXT DEFAULT 'processing',
+                error_message TEXT,
+                content_hash TEXT
             )
         """)
+
+        columns = await db.execute_fetchall("PRAGMA table_info(documents)")
+        existing = {column[1] for column in columns}
+        for name in ("error_message", "content_hash"):
+            if name not in existing:
+                await db.execute(f"ALTER TABLE documents ADD COLUMN {name} TEXT")
 
         await db.execute("""
           CREATE TABLE IF NOT EXISTS conversations (
