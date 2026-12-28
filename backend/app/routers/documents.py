@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 import aiosqlite
@@ -9,14 +10,16 @@ from app.config.enum import UploadStatus
 from app.config.settings import settings
 from app.models.schemas import (
     DeleteResponse,
-    DocumentListReponse,
+    DocumentListResponse,
     DocumentResponse,
     UploadAcceptedResponse,
 )
-from app.routers.helper import event_stream
+from app.services.documents import document_status_events
 from app.services.ingestion import create_doc_record, delete_document
 from app.validations.file_validator import FileValidator, validate_file
 from app.worker.tasks import ingest_document_task
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
 
@@ -38,9 +41,12 @@ async def upload_document(payload: FileValidator = Depends(validate_file)):
             file_path.name, payload.filename, payload.file_size, doc_id
         )
     except Exception as e:
+        logger.exception("Failed to queue document %s", doc_id)
         if file_path.exists():
             file_path.unlink()
-        raise HTTPException(status_code=500, detail=f"Failed to process document: {e}")
+        raise HTTPException(
+            status_code=500, detail="Failed to process document."
+        ) from e
 
     return UploadAcceptedResponse(
         doc_id=doc_id, filename=payload.filename, status=UploadStatus.QUEUED.value
@@ -50,13 +56,13 @@ async def upload_document(payload: FileValidator = Depends(validate_file)):
 @router.get("/{doc_id}/events")
 async def document_events(doc_id: str):
     return StreamingResponse(
-        event_stream(doc_id),
+        document_status_events(doc_id),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
-@router.get("", response_model=DocumentListReponse)
+@router.get("", response_model=DocumentListResponse)
 async def get_documents():
     async with aiosqlite.connect(settings.DB_PATH) as db:
         db.row_factory = aiosqlite.Row
@@ -66,7 +72,7 @@ async def get_documents():
             FROM documents ORDER BY upload_date DESC
             """
         )
-    return DocumentListReponse(
+    return DocumentListResponse(
         documents=[DocumentResponse(**dict(row)) for row in rows]
     )
 
@@ -78,9 +84,7 @@ async def remove_document(id: str):
         await delete_document(doc_id)
         # TODO Delete semantic cache
     except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error deleting file: {e}",
-        )
+        logger.exception("Failed to delete document %s", id)
+        raise HTTPException(status_code=500, detail="Failed to delete document.") from e
 
     return DeleteResponse(message="Document deleted successfully", doc_id=doc_id)

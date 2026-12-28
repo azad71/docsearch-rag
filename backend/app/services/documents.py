@@ -1,4 +1,5 @@
 import json
+from collections.abc import AsyncIterator
 
 import aiosqlite
 import redis.asyncio as aioredis
@@ -6,9 +7,10 @@ import redis.asyncio as aioredis
 from app.config.enum import UploadStatus
 from app.config.settings import settings
 from app.utils.helper import get_doc_key
+from app.utils.response import error_body, format_response
 
 
-async def event_stream(doc_id: str):
+async def document_status_events(doc_id: str) -> AsyncIterator[str]:
     TERMINAL = {UploadStatus.READY.value, UploadStatus.FAILED.value}
 
     async with aiosqlite.connect(settings.DB_PATH) as db:
@@ -19,13 +21,18 @@ async def event_stream(doc_id: str):
         row = await cursor.fetchone()
 
         if row is None:
-            yield f"event: error\ndata: {json.dumps({'error': 'Document not found'})}\n\n"
+            yield format_response(
+                "error", error_body("document_not_found", "Document not found.")
+            )
             return
 
         # In case FE connects after task is already finished or failed
         current_status = row["status"]
         if current_status in TERMINAL:
-            yield f"event: error\ndata:{json.dumps({'status': current_status, 'chunk_count': row['chunk_count']})}\n\n"
+            yield format_response(
+                current_status,
+                {"status": current_status, "chunk_count": row["chunk_count"]},
+            )
             return
 
         r = aioredis.from_url(settings.REDIS_URL)
@@ -37,7 +44,7 @@ async def event_stream(doc_id: str):
                     continue
                 data = json.loads(message["data"])
                 status = data.get("status", "")
-                yield f"event: {status}\ndata:{json.dumps(data)}\n\n"
+                yield format_response(status, data)
                 if status in TERMINAL:
                     break
         finally:

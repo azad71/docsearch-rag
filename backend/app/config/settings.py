@@ -9,9 +9,13 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
+    LLM_BASE_URL: str = "http://localhost:11434/v1"
+    LLM_MODEL: str = "qwen3.5:4b"
+    LLM_API_KEY: str = "ollama"
+    EMBED_MODEL: str = "nomic-embed-text"
+
+    # Ollama's native API (no /v1), used by embeddings and the health check
     OLLAMA_BASE_URL: str = "http://localhost:11434"
-    OLLAMA_MODEL: str = "qwen3.5:9b"
-    OLLAMA_EMBED_MODEL: str = "nomic-embed-text"
 
     QDRANT_URL: str = "http://localhost:6333"
     QDRANT_COLLECTION: str = "docsearch"
@@ -19,6 +23,9 @@ class Settings(BaseSettings):
     CHUNK_SIZE: int = 512
     CHUNK_OVERLAP: int = 50
     TOP_K: int = 5
+    LLM_TEMPERATURE: float = 0.2
+    # "none" turns off thinking, which otherwise uses up output tokens
+    LLM_REASONING_EFFORT: Literal["none", "low", "medium", "high"] = "none"
 
     # Storage (relative paths are resolved against backend/, not the cwd)
     UPLOAD_DIR: str = "./uploads"
