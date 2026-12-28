@@ -1,9 +1,10 @@
+import asyncio
+import hashlib
 import logging
 from pathlib import Path
 
 import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
 from uuid_utils import uuid7
 
 from app.config.enum import UploadStatus
@@ -14,10 +15,14 @@ from app.models.schemas import (
     DocumentResponse,
     UploadAcceptedResponse,
 )
-from app.services.documents import document_status_events
+from app.services.documents import (
+    find_document_by_hash,
+    get_document,
+    mark_document_failed,
+)
 from app.services.ingestion import create_doc_record, delete_document
 from app.validations.file_validator import FileValidator, validate_file
-from app.worker.tasks import ingest_document_task
+from app.worker.tasks import GENERAL_ERROR_MESSAGE, ingest_document_task
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +31,15 @@ router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
 
 @router.post("/upload", response_model=UploadAcceptedResponse, status_code=202)
 async def upload_document(payload: FileValidator = Depends(validate_file)):
+    content_hash = hashlib.sha256(payload.content).hexdigest()
+    existing = await find_document_by_hash(content_hash)
+    if existing:
+        return UploadAcceptedResponse(
+            doc_id=existing["id"],
+            filename=existing["filename"],
+            status=existing["status"],
+        )
+
     upload_dir = Path(settings.UPLOAD_DIR)
     upload_dir.mkdir(parents=True, exist_ok=True)
     doc_id = str(uuid7())
@@ -33,17 +47,24 @@ async def upload_document(payload: FileValidator = Depends(validate_file)):
 
     try:
         file_path.write_bytes(payload.content)
-        await create_doc_record(doc_id, payload.filename, payload.file_size)
+        await create_doc_record(
+            doc_id, payload.filename, payload.file_size, content_hash
+        )
 
         # Pass only the stored file name: the worker may run in a container
         # where the host's absolute path does not exist.
-        ingest_document_task.delay(  # type: ignore[attr-defined]
-            file_path.name, payload.filename, payload.file_size, doc_id
+        await asyncio.to_thread(
+            ingest_document_task.delay,  # type: ignore[attr-defined]
+            file_path.name,
+            payload.filename,
+            payload.file_size,
+            doc_id,
         )
     except Exception as e:
         logger.exception("Failed to queue document %s", doc_id)
         if file_path.exists():
             file_path.unlink()
+        await mark_document_failed(doc_id, GENERAL_ERROR_MESSAGE)
         raise HTTPException(
             status_code=500, detail="Failed to process document."
         ) from e
@@ -53,13 +74,13 @@ async def upload_document(payload: FileValidator = Depends(validate_file)):
     )
 
 
-@router.get("/{doc_id}/events")
-async def document_events(doc_id: str):
-    return StreamingResponse(
-        document_status_events(doc_id),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+@router.get("/{doc_id}", response_model=DocumentResponse)
+async def get_document_by_id(doc_id: str):
+    row = await get_document(doc_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    return DocumentResponse(**dict(row))
 
 
 @router.get("", response_model=DocumentListResponse)
@@ -68,7 +89,7 @@ async def get_documents():
         db.row_factory = aiosqlite.Row
         rows = await db.execute_fetchall(
             """
-            SELECT id, filename, file_size, upload_date, chunk_count, status
+            SELECT id, filename, file_size, upload_date, chunk_count, status, error_message
             FROM documents ORDER BY upload_date DESC
             """
         )

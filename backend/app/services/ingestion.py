@@ -20,13 +20,14 @@ from app.config.settings import settings
 from app.services.embeddings import embed_texts
 from app.utils.parsers import parse_document
 
-# nomic-embed-text produces 768-dimensional vectors
 EMBEDDING_DIM = 768
 
-# Character-based chunk sizing — model-agnostic and avoids OpenAI tokenizer dependency.
-# ~4 chars/token average for English: 2000 chars ≈ 500 tokens, 200 chars ≈ 50 tokens.
 _CHUNK_SIZE_CHARS = 2000
 _CHUNK_OVERLAP_CHARS = 200
+
+
+class DocumentError(Exception):
+    """An ingestion failure whose message is safe to show to the user."""
 
 
 def _get_qdrant() -> QdrantClient:
@@ -45,15 +46,26 @@ def _ensure_collection(client: QdrantClient) -> None:
         )
 
 
-async def create_doc_record(doc_id: str, filename: str, file_size: int):
+async def create_doc_record(
+    doc_id: str, filename: str, file_size: int, content_hash: str
+):
     upload_date = datetime.now(UTC).isoformat()
     async with aiosqlite.connect(settings.DB_PATH) as db:
         await db.execute(
             """
-            INSERT INTO documents (id, filename, file_size, upload_date, chunk_count, status)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO documents
+                (id, filename, file_size, upload_date, chunk_count, status, content_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (doc_id, filename, file_size, upload_date, 0, UploadStatus.QUEUED.value),
+            (
+                doc_id,
+                filename,
+                file_size,
+                upload_date,
+                0,
+                UploadStatus.QUEUED.value,
+                content_hash,
+            ),
         )
 
         await db.commit()
@@ -64,7 +76,7 @@ async def ingest_document(
 ) -> dict:
     pages = parse_document(file_path, filename)
     if not pages:
-        raise ValueError("Document is empty or could not be read.")
+        raise DocumentError("Document is empty or could not be read.")
 
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=_CHUNK_SIZE_CHARS,
@@ -76,10 +88,11 @@ async def ingest_document(
     chunks: list[dict] = []
     for page in pages:
         for chunk_text in splitter.split_text(page["text"]):
-            chunks.append({"text": chunk_text, "page_number": page["page_number"]})
+            chunks.append(
+                {"text": chunk_text, "page_number": page["page_number"]})
 
     if not chunks:
-        raise ValueError("No text could be extracted after chunking.")
+        raise DocumentError("No text could be extracted after chunking.")
 
     texts = [c["text"] for c in chunks]
     vectors = await asyncio.to_thread(embed_texts, texts)
@@ -119,7 +132,8 @@ async def ingest_document(
             await db.commit()
     except aiosqlite.Error as e:
         await asyncio.to_thread(_delete_vectors, doc_id)
-        raise RuntimeError(f"Failed to save document metadata for {filename}") from e
+        raise RuntimeError(
+            f"Failed to save document metadata for {filename}") from e
 
     return {"chunk_count": len(chunks)}
 
@@ -143,7 +157,8 @@ def _delete_vectors(doc_id: str) -> None:
         collection_name=settings.QDRANT_COLLECTION,
         points_selector=FilterSelector(
             filter=Filter(
-                must=[FieldCondition(key="doc_id", match=MatchValue(value=doc_id))]
+                must=[FieldCondition(
+                    key="doc_id", match=MatchValue(value=doc_id))]
             )
         ),
     )
