@@ -9,7 +9,7 @@ def get_embedding_model() -> OllamaEmbeddings:
     global _embedding_model
     if _embedding_model is None:
         _embedding_model = OllamaEmbeddings(
-            model=settings.OLLAMA_EMBED_MODEL, base_url=settings.OLLAMA_BASE_URL
+            model=settings.EMBED_MODEL, base_url=settings.OLLAMA_BASE_URL
         )
 
     return _embedding_model
@@ -26,5 +26,5 @@ def embed_texts(
     model = get_embedding_model()
     vectors: list[list[float]] = []
     for start in range(0, len(texts), batch_size):
-        vectors.extend(model.embed_documents(texts[start : start + batch_size]))
+        vectors.extend(model.embed_documents(texts[start: start + batch_size]))
     return vectors

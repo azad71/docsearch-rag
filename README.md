@@ -9,7 +9,7 @@ Requires [uv](https://docs.astral.sh/uv/), Docker and [Ollama](https://ollama.co
 ```bash
 uv sync                                       # Python 3.13 + dependencies
 cp backend/.env.example backend/.env
-ollama pull qwen3.5:9b && ollama pull nomic-embed-text
+ollama pull qwen3.5:4b && ollama pull nomic-embed-text
 ```
 
 ## Run
